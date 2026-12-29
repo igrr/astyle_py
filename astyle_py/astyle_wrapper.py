@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2022 Ivan Grokhotkov <ivan@igrr.me>
 # SPDX-License-Identifier: MIT
+import ctypes
 import os
 import platform
 import typing
@@ -65,30 +66,25 @@ class WasmString:
     def __str__(self):
         return self._str
 
+    # Strings are copied in one go, a Python loop over each byte of the memory
+    # takes a third of the time it takes to format the source.
+
     @staticmethod
     def from_str(context: WasmContext, string: str) -> 'WasmString':
         strb = string.encode('utf-8') + b'\x00'
         n_bytes = len(strb)
         addr = int(context.call_func('malloc', n_bytes + 1))
         data = context.get_data_ptr('memory')
-        for i in range(n_bytes):
-            data[addr + i] = strb[i]
+        ctypes.memmove(ctypes.addressof(data.contents) + addr, strb, n_bytes)
         data[addr + n_bytes] = 0
         return WasmString(context, addr, n_bytes, string)
 
     @staticmethod
     def from_addr(context: WasmContext, addr: int) -> 'WasmString':
-        n_bytes = 0
-        strb = bytearray()
         data = context.get_data_ptr('memory')
-        while True:
-            c = data[addr + n_bytes]
-            if c == 0:
-                break
-            strb.append(c)
-            n_bytes += 1
-        string = strb.decode('utf-8')  # type: ignore
-        return WasmString(context, addr, n_bytes, string)
+        strb = ctypes.string_at(ctypes.addressof(data.contents) + addr)
+        string = strb.decode('utf-8')
+        return WasmString(context, addr, len(strb), string)
 
 
 ASTYLE_COMPAT_VERSION = '3.1'
